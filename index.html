@@ -289,7 +289,7 @@ details.more summary{cursor:pointer;color:var(--muted);font-weight:600;font-size
 .vscroll{flex:1;overflow:auto;background:var(--bg);-webkit-overflow-scrolling:touch;padding:8px;touch-action:pan-x pan-y}
 .vpage{position:relative;margin:0 auto;box-shadow:0 1px 6px rgba(0,0,0,.2);background:#fff}
 .vlayer{position:absolute;inset:0}
-.vmk{position:absolute;transform:translate(-50%,-50%);width:26px;height:26px;border-radius:50%;border:2px solid #fff;color:#fff;font-weight:800;font-size:15px;line-height:1;padding:0;box-shadow:0 1px 4px rgba(0,0,0,.4)}
+.vmk{position:absolute;transform:translate(-50%,-50%);width:var(--mk,26px);height:var(--mk,26px);border-radius:50%;border:2px solid #fff;color:#fff;font-weight:800;font-size:calc(var(--mk,26px)*.55);line-height:1;padding:0;box-shadow:0 1px 4px rgba(0,0,0,.4)}
 </style></head><body><div id="app">
   <header class="top">
     <div class="row">
@@ -1705,12 +1705,12 @@ async function vOpenDoc(id){
   const V=VAULT.view={id,page:1,zoom:1,rot:((+LS.get("odb.vrot."+id,0)||0)%360+360)%360,tool:"done",marks,pdf:null,url:null,pages:1,w:0,h:0};
   const d=vShell(name,'<div class="vtools"><button class="ghost" id="vPrev">◀</button><span class="meta" id="vPg"></span><button class="ghost" id="vNext">▶</button><span class="grow"></span>'+
     Object.entries(VKINDS).map(([k,v])=>'<button class="tool vk" data-k="'+k+'" aria-pressed="'+(k==="done")+'"><span class="vkdot" style="background:'+v.c+'">'+v.s+'</span>'+v.t+'</button>').join("")+
-    '<span class="grow"></span><button class="icon-btn" id="vRL" aria-label="Obróć w lewo">⟲</button><button class="icon-btn" id="vRR" aria-label="Obróć w prawo">⟳</button><button class="icon-btn" id="vZo">−</button><button class="icon-btn" id="vZi">+</button></div><div class="vscroll" id="vScroll"><div class="vpage" id="vPage"><div id="vCanvasHost"></div><div class="vlayer" id="vLayer"></div></div></div>',()=>{if(V.url)URL.revokeObjectURL(V.url);if(V.pdf)V.pdf.destroy();VAULT.view=null;vList()});
+    '<span class="grow"></span><button class="icon-btn" id="vRL" aria-label="Obróć w lewo">⟲</button><button class="icon-btn" id="vRR" aria-label="Obróć w prawo">⟳</button><button class="icon-btn" id="vMs" aria-label="Mniejsze znaczniki" style="font-size:12px">●−</button><button class="icon-btn" id="vMl" aria-label="Większe znaczniki">●+</button><button class="icon-btn" id="vZo">−</button><button class="icon-btn" id="vZi">+</button></div><div class="vscroll" id="vScroll"><div class="vpage" id="vPage"><div id="vCanvasHost"></div><div class="vlayer" id="vLayer"></div></div></div>',()=>{if(V.url)URL.revokeObjectURL(V.url);if(V.pdf)V.pdf.destroy();VAULT.view=null;vList()});
   d.querySelector(".vault-body").style.cssText="max-width:none;padding:0;gap:0;margin:0";
-  const q=s=>d.querySelector(s),scroll=q("#vScroll"),host=q("#vCanvasHost"),layer=q("#vLayer"),pageEl=q("#vPage");
+  let mkS=+LS.get("odb.vmk",16)||16;const q=s=>d.querySelector(s),scroll=q("#vScroll"),host=q("#vCanvasHost"),layer=q("#vLayer"),pageEl=q("#vPage");
   let saveT=null;
   const save=()=>{clearTimeout(saveT);saveT=setTimeout(async()=>{try{await IDB.put("vault","marks:"+id,await vEncJson(VAULT.key,V.marks))}catch(e){toast("Nie zapisano znaczników")}},300)};
-  const drawMarks=()=>{layer.innerHTML="";V.marks.filter(m=>m.p===V.page).forEach(m=>{const k=VKINDS[m.k]||VKINDS.inne;const e=document.createElement("button");e.className="vmk";e.dataset.id=m.id;
+  const drawMarks=()=>{layer.innerHTML="";layer.style.setProperty("--mk",mkS+"px");V.marks.filter(m=>m.p===V.page).forEach(m=>{const k=VKINDS[m.k]||VKINDS.inne;const e=document.createElement("button");e.className="vmk";e.dataset.id=m.id;
     const dp=vc2d(m.x,m.y);e.style.cssText="left:"+dp[0]*100+"%;top:"+dp[1]*100+"%;background:"+k.c;e.textContent=k.s;layer.appendChild(e)})};
   const vc2d=(x,y)=>{switch(V.rot){case 90:return[1-y,x];case 180:return[1-x,1-y];case 270:return[y,1-x];default:return[x,y]}};
   const vd2c=(x,y)=>{switch(V.rot){case 90:return[y,1-x];case 180:return[1-x,1-y];case 270:return[1-y,x];default:return[x,y]}};
@@ -1741,6 +1741,7 @@ async function vOpenDoc(id){
     sh.dataset.vault=1;const sc=document.querySelector("#overlay .scrim:last-of-type");if(sc)sc.dataset.vault=1;
     sh.querySelector("#vo").onclick=()=>{m.n=sh.querySelector("#vn").value.trim().slice(0,300);closeSheet();save();drawMarks()};
     sh.querySelector("#vd").onclick=()=>{V.marks=V.marks.filter(x=>x!==m);closeSheet();save();drawMarks()}};
+  q("#vMs").onclick=()=>{mkS=Math.max(8,mkS-4);LS.set("odb.vmk",mkS);drawMarks()};q("#vMl").onclick=()=>{mkS=Math.min(40,mkS+4);LS.set("odb.vmk",mkS);drawMarks()};
   pageEl.onclick=e=>{vTouch();const mk=e.target.closest(".vmk");
     if(mk){const m=V.marks.find(x=>x.id===mk.dataset.id);if(m)editMark(m);return}
     const r=pageEl.getBoundingClientRect();const cp=vd2c(Math.min(1,Math.max(0,(e.clientX-r.left)/r.width)),Math.min(1,Math.max(0,(e.clientY-r.top)/r.height)));const m={id:uid(),p:V.page,x:cp[0],y:cp[1],k:V.tool,n:"",t:Date.now()};
