@@ -326,7 +326,7 @@ details.more summary{cursor:pointer;color:var(--muted);font-weight:600;font-size
     <div class="tools" id="tools"></div>
     <div class="sub">
       <span class="grow" id="hint"></span>
-      <button class="icon-btn" id="zoomOut" aria-label="Oddal">−</button>
+      <button class="icon-btn" id="rotL" aria-label="Obróć plan w lewo">⟲</button><button class="icon-btn" id="rotR" aria-label="Obróć plan w prawo">⟳</button><button class="icon-btn" id="zoomOut" aria-label="Oddal">−</button>
       <button class="icon-btn" id="zoomIn" aria-label="Przybliż">+</button>
     </div>
   </footer>
@@ -495,14 +495,14 @@ function renderMarks(){
   const L=$("layer");L.innerHTML="";if(!S.pageObj)return;
   Object.entries(S.marks).forEach(([id,m])=>{
     if(m.kind==="room"){if(!S.showRooms)return;let x=m.x,y=m.y;const gs=geom(m.sheetId),g=geom(curSheetId());
-      if(m.sheetId!==curSheetId()&&gs.w&&gs.h){x=(m.x*gs.w+gs.ox-g.ox)/S.vpBase.width;y=(m.y*gs.h+gs.oy-g.oy)/S.vpBase.height}if(x<0||x>1||y<0||y>1)return;
+      if(m.sheetId!==curSheetId()&&gs.w&&gs.h){x=(m.x*gs.w+gs.ox-g.ox)/S.vp0.width;y=(m.y*gs.h+gs.oy-g.oy)/S.vp0.height}if(x<0||x>1||y<0||y>1)return;[x,y]=c2d(x,y);
       const e=document.createElement("button");e.className="room-pin"+(S.editing===id?" sel":"");e.dataset.room=id;e.style.left=(x*100)+"%";e.style.top=(y*100)+"%";
       e.innerHTML=CAM_SVG+"<span></span>"+(photosOf(m).length?"<b>"+photosOf(m).length+"</b>":"");e.querySelector("span").textContent=m.name;e.setAttribute("aria-label","Pomieszczenie "+m.name);L.appendChild(e);return}
     if(!KINDS[m.kind]||S.hidden.has(m.kind))return;
     const mine=inLayer(m,S.l);if(!mine&&!S.ghost.has(m.layer))return;
     let x=m.x,y=m.y;
-    if(m.sheetId!==curSheetId()){const gs=geom(m.sheetId),g=geom(curSheetId());if(gs.w&&gs.h){x=(m.x*gs.w+gs.ox-g.ox)/S.vpBase.width;y=(m.y*gs.h+gs.oy-g.oy)/S.vpBase.height}if(x<0||x>1||y<0||y>1)return}
-    const e=mkEl(m.kind,mine?"button":"div");e.style.left=(x*100)+"%";e.style.top=(y*100)+"%";
+    if(m.sheetId!==curSheetId()){const gs=geom(m.sheetId),g=geom(curSheetId());if(gs.w&&gs.h){x=(m.x*gs.w+gs.ox-g.ox)/S.vp0.width;y=(m.y*gs.h+gs.oy-g.oy)/S.vp0.height}if(x<0||x>1||y<0||y>1)return}
+    [x,y]=c2d(x,y);const e=mkEl(m.kind,mine?"button":"div");e.style.left=(x*100)+"%";e.style.top=(y*100)+"%";
     if(m.kind==="peszel"&&(+m.count||1)>1){e.firstChild.textContent=String(m.count);e.classList.add("cnt")}
     if(mine){e.dataset.id=id;e.setAttribute("aria-label",KINDS[m.kind].label+(m.note?": "+m.note:""));if(m.note||photosOf(m).length)e.classList.add("has-note");if(S.editing===id)e.classList.add("sel");if(m.layer!==S.l){e.classList.add("linked");e.dataset.src=LAYER_SHORT[m.layer]||"?"}}
     else{e.classList.add("ghost");e.dataset.src=LAYER_SHORT[m.layer]||"?"}
@@ -527,19 +527,27 @@ function setTool(k){S.tool=k;S.moving=null;LS.set("odb.tool",k);
 
 /* ---------- Navigation between sheets ---------- */
 function geom(sid){const s=S.sheets[sid]||{};const d=(S.dims||{})[sid]||{};return{ox:+s.ox||0,oy:+s.oy||0,w:+s.w||d.w||0,h:+s.h||d.h||0}}
+/* Plan rotation: marks are stored in the sheet's own (unrotated) frame; c2d/d2c convert to and from what is on screen */
+function c2d(x,y){switch(S.rot||0){case 90:return[1-y,x];case 180:return[1-x,1-y];case 270:return[y,1-x];default:return[x,y]}}
+function d2c(x,y){switch(S.rot||0){case 90:return[y,1-x];case 180:return[1-x,1-y];case 270:return[1-y,x];default:return[x,y]}}
+function rotatePlan(dir){
+  if(!S.pageObj)return;const view=captureView();const sid=curSheetId();
+  S.rot=((S.rot||0)+(dir<0?270:90))%360;LS.set("odb.rot."+sid,S.rot);
+  S.vpBase=S.pageObj.getViewport({scale:1,rotation:(S.pageObj.rotate+S.rot)%360});
+  S.zoom=fitZoom();layoutStage();applyView(view);renderMarks();renderCanvas();toast("Obrócono plan"+(S.rot?" ("+S.rot+"°)":" – ustawienie oryginalne"),null,null,1400)}
 /* View sync works in "building" coordinates: sheet points + that sheet's offset, so plans on different sheet formats line up */
 function captureView(){
   const v=$("viewer"),st=$("stage");if(!S.pageObj)return null;
-  const W=S.vpBase.width,H=S.vpBase.height,g=geom(curSheetId());
-  const fx=(v.scrollLeft+v.clientWidth/2-st.offsetLeft)/st.offsetWidth,fy=(v.scrollTop+v.clientHeight/2-st.offsetTop)/st.offsetHeight;
-  return{wx:fx*W+g.ox,wy:fy*H+g.oy,ppt:st.offsetWidth/W};
+  const W=S.vp0.width,H=S.vp0.height,g=geom(curSheetId());
+  const[fx,fy]=d2c((v.scrollLeft+v.clientWidth/2-st.offsetLeft)/st.offsetWidth,(v.scrollTop+v.clientHeight/2-st.offsetTop)/st.offsetHeight);
+  return{wx:fx*W+g.ox,wy:fy*H+g.oy,ppt:st.offsetWidth/S.vpBase.width};
 }
 function zoomForView(view){const v=$("viewer");return Math.max(1,Math.min(MAXZ,view.ppt*S.vpBase.width/Math.max(200,v.clientWidth)))}
 function applyView(view){
   const v=$("viewer"),st=$("stage");
   if(!view){const vh=st.offsetHeight;v.scrollTo(0,Math.max(0,(vh-v.clientHeight)/2));return}
-  const W=S.vpBase.width,H=S.vpBase.height,g=geom(curSheetId());
-  const fx=(view.wx-g.ox)/W,fy=(view.wy-g.oy)/H;
+  const W=S.vp0.width,H=S.vp0.height,g=geom(curSheetId());
+  const[fx,fy]=c2d((view.wx-g.ox)/W,(view.wy-g.oy)/H);
   v.scrollLeft=fx*st.offsetWidth+st.offsetLeft-v.clientWidth/2;
   v.scrollTop=fy*st.offsetHeight+st.offsetTop-v.clientHeight/2;
 }
@@ -588,7 +596,7 @@ async function loadSheet(view){
     const c=await getDoc(sh,sid);if(seq!==S.loadSeq)return;
     if(!c){$("busy").hidden=true;showRelink(sh);return}
     const page=await c.doc.getPage(Math.min(sh.page||1,c.doc.numPages));if(seq!==S.loadSeq)return;
-    S.pageObj=page;S.vpBase=page.getViewport({scale:1});S.dims=S.dims||{};S.dims[sid]={w:S.vpBase.width,h:S.vpBase.height};
+    S.pageObj=page;S.vp0=page.getViewport({scale:1});S.rot=(+LS.get("odb.rot."+sid,0)||0)%360;S.vpBase=page.getViewport({scale:1,rotation:(page.rotate+S.rot)%360});S.dims=S.dims||{};S.dims[sid]={w:S.vp0.width,h:S.vp0.height};
     S.curKey=sh.assetId||("local:"+sid);
     S.zoom=view?zoomForView(view):(S.l==="rz"?1:fitZoom());layoutStage();applyView(view);renderMarks();
     $("busy").hidden=true;
@@ -632,7 +640,7 @@ async function renderTile(){
   const v=$("viewer"),st=$("stage");
   const x0=Math.max(0,v.scrollLeft-st.offsetLeft),y0=Math.max(0,v.scrollTop-st.offsetTop);
   const w=Math.min(st.offsetWidth-x0,v.clientWidth),h=Math.min(st.offsetHeight-y0,v.clientHeight);if(w<=0||h<=0)return;
-  const vp=page.getViewport({scale:cssScale*dpr,offsetX:-x0*dpr,offsetY:-y0*dpr});
+  const vp=page.getViewport({scale:cssScale*dpr,rotation:(page.rotate+(S.rot||0))%360,offsetX:-x0*dpr,offsetY:-y0*dpr});
   const off=document.createElement("canvas");off.width=Math.ceil(w*dpr);off.height=Math.ceil(h*dpr);
   const ctx=off.getContext("2d");ctx.fillStyle="#fff";ctx.fillRect(0,0,off.width,off.height);
   if(tileTask){try{tileTask.cancel()}catch(e){}}
@@ -655,7 +663,7 @@ async function renderCanvas(){
   const cssW=S.baseW*S.zoom,dpr=window.devicePixelRatio||1;
   let scale=cssW*dpr/S.vpBase.width;const MAXPX=14e6;
   const px=S.vpBase.width*S.vpBase.height*scale*scale;if(px>MAXPX)scale*=Math.sqrt(MAXPX/px);
-  const vp=page.getViewport({scale});
+  const vp=page.getViewport({scale,rotation:(page.rotate+(S.rot||0))%360});
   const off=document.createElement("canvas");off.width=Math.floor(vp.width);off.height=Math.floor(vp.height);
   const ctx=off.getContext("2d");ctx.fillStyle="#fff";ctx.fillRect(0,0,off.width,off.height);
   S.renderTask=page.render({canvasContext:ctx,viewport:vp});
@@ -666,7 +674,7 @@ async function renderCanvas(){
   while(S.bmpCache.size>3)S.bmpCache.delete(S.bmpCache.keys().next().value);
   prefetchSoon();
 }
-function bmpKey(){const h=S.sheets[curSheetId()]||{};return curSheetId()+"|"+(h.assetId||h.fingerprint||"")+"|"+Math.round(S.baseW*S.zoom*(window.devicePixelRatio||1))}
+function bmpKey(){const h=S.sheets[curSheetId()]||{};return curSheetId()+"|"+(h.assetId||h.fingerprint||"")+"|"+(S.rot||0)+"|"+Math.round(S.baseW*S.zoom*(window.devicePixelRatio||1))}
 /* While you work, quietly open the neighbouring plans (other layer, neighbouring floors) so switching is instant */
 function prefetchSoon(){clearTimeout(prefetchSoon.t);prefetchSoon.t=setTimeout(()=>{const run=async()=>{
   const fl=floorsOf(S.b),i=fl.findIndex(z=>z.id===S.f),cand=[];
@@ -707,7 +715,7 @@ $("stage").addEventListener("click",async e=>{
       const dx=Math.max(b.left-e.clientX,0,e.clientX-b.right),dy=Math.max(b.top-e.clientY,0,e.clientY-b.bottom),d=Math.hypot(dx,dy);if(d<=tol&&d<bd){bd=d;best=el}});
     if(best){if(best.classList.contains("room-pin"))rp=best;else mk=best}}
   const r=$("stage").getBoundingClientRect();
-  const x=(e.clientX-r.left)/r.width,y=(e.clientY-r.top)/r.height;
+  const[x,y]=d2c((e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height);
   if(S.moving){const id=S.moving;S.moving=null;$("hint").textContent=HINTS[S.tool];
     const pt=toPdf(x,y);const om=S.marks[id];const sid=curSheetId();if(om){pushUndo({type:"edit",id,prev:{x:om.x,y:om.y,px:om.px==null?null:om.px,py:om.py==null?null:om.py,sheetId:om.sheetId}});Object.assign(om,{x,y,px:pt[0],py:pt[1],sheetId:sid})}renderMarks();
     if(await safe(S.store.updMark(id,{x,y,px:pt[0],py:pt[1],sheetId:sid}),"Nie zapisano przesunięcia"))toast("Przesunięto");return}
@@ -729,7 +737,7 @@ $("stage").addEventListener("click",async e=>{
   else if(kind==="peszel")toast("Peszel dodany – stuknij go, by podać ilość","Ile?",()=>openMark(id),4500);
   else toast(KINDS[kind].label+" dodany","Opis / zdjęcie",()=>openMark(id),4500);
 });
-function toPdf(x,y){try{const vp=S.vpBase;const p=vp.convertToPdfPoint(x*vp.width,y*vp.height);return[+p[0].toFixed(2),+p[1].toFixed(2)]}catch(e){return[null,null]}}
+function toPdf(x,y){try{const vp=S.vpBase;const[dx,dy]=c2d(x,y);const p=vp.convertToPdfPoint(dx*vp.width,dy*vp.height);return[+p[0].toFixed(2),+p[1].toFixed(2)]}catch(e){return[null,null]}}
 async function safe(promise,msg){try{await promise;return true}catch(e){toast(msg+(e&&e.code?" ("+e.code+")":""));return false}}
 /* Undo: every change on the plan goes on a stack (add, delete, move, edit) */
 function pushUndo(a){S.undo.push(a);if(S.undo.length>50)S.undo.shift();updUndo()}
@@ -741,6 +749,7 @@ async function undoLast(){
   else if(a.type==="edit"){if(S.marks[a.id])Object.assign(S.marks[a.id],a.prev);renderMarks();renderChips();if(await safe(S.store.updMark(a.id,a.prev),"Nie udało się cofnąć"))toast("Cofnięto zmianę znacznika")}
 }
 $("undoFab").onclick=undoLast;
+$("rotL").onclick=()=>rotatePlan(-1);$("rotR").onclick=()=>rotatePlan(1);
 
 /* ---------- Photos: stamped with building / floor / room, attached to a point or a room ---------- */
 function photosOf(m){const a=(m.photos||[]).slice();if(m.photoId&&!a.some(p=>p.id===m.photoId))a.unshift({id:m.photoId,t:m.createdAt||0});return a}
@@ -1195,8 +1204,8 @@ async function exportPdf(){
     const {width,height}=page.getSize();const r=Math.max(width,height)*0.0045;
     const sid0=curSheetId(),g0=geom(sid0);
     Object.values(S.marks).filter(m=>inLayer(m,S.l)).forEach(m=>{const K=KINDS[m.kind];if(!K)return;
-      if(m.sheetId!==sid0){const gs=geom(m.sheetId);if(!gs.w)return;const fx=(m.x*gs.w+gs.ox-g0.ox)/S.vpBase.width,fy=(m.y*gs.h+gs.oy-g0.oy)/S.vpBase.height;if(fx<0||fx>1||fy<0||fy>1)return;const pt=S.vpBase.convertToPdfPoint(fx*S.vpBase.width,fy*S.vpBase.height);m=Object.assign({},m,{px:pt[0],py:pt[1]})}
-      let x=m.px,y=m.py;if(x==null){const p=S.vpBase.convertToPdfPoint(m.x*S.vpBase.width,m.y*S.vpBase.height);x=p[0];y=p[1]}
+      if(m.sheetId!==sid0){const gs=geom(m.sheetId);if(!gs.w)return;const fx=(m.x*gs.w+gs.ox-g0.ox)/S.vp0.width,fy=(m.y*gs.h+gs.oy-g0.oy)/S.vp0.height;if(fx<0||fx>1||fy<0||fy>1)return;const pt=S.vp0.convertToPdfPoint(fx*S.vp0.width,fy*S.vp0.height);m=Object.assign({},m,{px:pt[0],py:pt[1]})}
+      let x=m.px,y=m.py;if(x==null){const p=S.vp0.convertToPdfPoint(m.x*S.vp0.width,m.y*S.vp0.height);x=p[0];y=p[1]}
       const col=rgb(...K.rgb),w=rgb(1,1,1);
       if(m.kind==="done"){page.drawCircle({x,y,size:r,color:col,borderColor:w,borderWidth:r*.18});
         page.drawLine({start:{x:x-r*.45,y:y},end:{x:x-r*.1,y:y-r*.38},thickness:r*.22,color:w});page.drawLine({start:{x:x-r*.1,y:y-r*.38},end:{x:x+r*.5,y:y+r*.42},thickness:r*.22,color:w})}
