@@ -832,6 +832,53 @@ async function permBanner(sh){
   const box=sh.querySelector("#phb")||sh.querySelector("#gal");if(box)box.parentNode.insertBefore(d,box);else sh.appendChild(d);
   d.querySelector("button").onclick=async()=>{try{if(st==="prompt"){const r=await P.request(["assets"]);if((r&&r.assets)==="granted"||(await P.state("assets"))==="granted"){d.remove();toast("Zgoda udzielona");if(S.failed.length)retryFailed()}}else{await P.manage();permBanner(sh)}}catch(e){toast("Otwórz menu uprawnień tej aplikacji w Claude")}};
 }
+/* Wide-angle camera: opens the rear ultra-wide lens in an in-app viewfinder (the system camera sheet cannot pick a lens) */
+const WC={stream:null,devs:null,ok:null};
+async function wcStop(){if(WC.stream){WC.stream.getTracks().forEach(t=>t.stop());WC.stream=null}}
+async function wcFindWide(){
+  if(WC.devs)return WC.devs;
+  const tmp=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}},audio:false});tmp.getTracks().forEach(t=>t.stop());
+  const all=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==="videoinput");
+  const back=all.filter(d=>/back|rear|tył|environment|facing back/i.test(d.label)||!/front|przód|user/i.test(d.label));
+  const wide=back.find(d=>/ultra|wide|0[.,]5|szerok/i.test(d.label)&&!/telephoto|tele(?!f)/i.test(d.label));
+  const main=back.find(d=>d!==wide&&!/ultra|wide|tele/i.test(d.label))||back.find(d=>d!==wide)||null;
+  WC.devs={wide:wide?wide.deviceId:null,main:main?main.deviceId:null};return WC.devs}
+async function wcStart(video,mode){
+  await wcStop();const d=await wcFindWide();
+  const base={width:{ideal:4032},height:{ideal:3024}};let st=null,wideOk=false;
+  if(mode==="wide"&&d.wide){st=await navigator.mediaDevices.getUserMedia({video:Object.assign({deviceId:{exact:d.wide}},base),audio:false});wideOk=true}
+  else{st=await navigator.mediaDevices.getUserMedia({video:Object.assign(d.main?{deviceId:{exact:d.main}}:{facingMode:{ideal:"environment"}},base),audio:false});
+    if(mode==="wide"){try{const tr=st.getVideoTracks()[0],cap=tr.getCapabilities&&tr.getCapabilities();if(cap&&cap.zoom&&cap.zoom.min<1){await tr.applyConstraints({advanced:[{zoom:cap.zoom.min}]});wideOk=true}}catch(e){}}}
+  WC.stream=st;video.srcObject=st;await video.play().catch(()=>{});return wideOk}
+async function openWideCam(){
+  if(!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia))return false;
+  const job=S.photoJob;if(!job)return false;
+  let mode=LS.get("odb.lens","wide");
+  const ov=document.createElement("div");ov.style.cssText="position:fixed;inset:0;z-index:99999;background:#000;display:flex;flex-direction:column;color:#fff";
+  ov.innerHTML='<video playsinline muted autoplay style="flex:1;min-height:0;width:100%;object-fit:contain;background:#000"></video>'+
+   '<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;padding:14px 18px calc(14px + env(safe-area-inset-bottom));background:#111">'+
+   '<button type="button" id="wcX" style="height:52px;padding:0 18px;border-radius:12px;border:1px solid #666;background:#222;color:#fff;font-size:16px">Zamknij</button>'+
+   '<button type="button" id="wcShot" aria-label="Zrób zdjęcie" style="width:74px;height:74px;border-radius:50%;border:5px solid #fff;background:#e33;"></button>'+
+   '<button type="button" id="wcLens" style="height:52px;padding:0 14px;border-radius:12px;border:1px solid #666;background:#222;color:#fff;font-size:16px;min-width:130px"></button></div>'+
+   '<div id="wcMsg" style="position:absolute;left:0;right:0;top:12px;text-align:center;font-size:15px;text-shadow:0 1px 3px #000"></div>';
+  document.body.appendChild(ov);const video=ov.querySelector("video"),msg=ov.querySelector("#wcMsg"),lens=ov.querySelector("#wcLens");
+  const close=()=>{wcStop();ov.remove()};
+  const start=async()=>{try{const wideOk=await wcStart(video,mode);lens.textContent=mode==="wide"?"Szeroki kąt ✓":"Zwykły";
+      msg.textContent=mode==="wide"?(wideOk?"Aparat szerokokątny":"Nie znaleziono szerokiego kąta – zwykły aparat"):"Zwykły aparat"}catch(e){throw e}};
+  ov.querySelector("#wcX").onclick=close;
+  lens.onclick=async()=>{mode=mode==="wide"?"main":"wide";LS.set("odb.lens",mode);try{await start()}catch(e){msg.textContent="Nie udało się przełączyć"}};
+  ov.querySelector("#wcShot").onclick=async()=>{
+    const w=video.videoWidth,h=video.videoHeight;if(!w){return}
+    const c=document.createElement("canvas");c.width=w;c.height=h;c.getContext("2d").drawImage(video,0,0,w,h);
+    const blob=await new Promise(r=>c.toBlob(r,"image/jpeg",.92));close();if(!blob){toast("Nie udało się zrobić zdjęcia");return}
+    const f=new File([blob],"zdjecie_"+Date.now()+".jpg",{type:"image/jpeg"});S.photoJob=job;handlePhotoFiles({files:[f],set value(v){}})};
+  try{await start();return true}catch(e){close();return false}}
+document.addEventListener("click",async e=>{
+  const lb=e.target.closest&&e.target.closest('label[for="photoCam"]');if(!lb||e.defaultPrevented||!S.photoJob)return;
+  if(LS.get("odb.nolens",false)||WC.ok===false)return;
+  e.preventDefault();const ok=await openWideCam();if(WC.ok===null)WC.ok=ok;
+  if(!ok){WC.ok=false;toast("Aparat szerokokątny niedostępny – otwieram zwykły");$("photoCam").click()}
+});
 $("photoCam").addEventListener("change",e=>handlePhotoFiles(e.target));
 $("photoLib").addEventListener("change",e=>handlePhotoFiles(e.target));
 function galleryHtml(m){const ps=photosOf(m);if(!ps.length)return '<p class="meta" style="margin:0">Brak zdjęć</p>';
@@ -1661,32 +1708,39 @@ async function vOpenDoc(id){
   try{name=(await vDecJson(VAULT.key,rec.name)).n;bytes=await vDec(VAULT.key,rec.data);marks=await vDecJson(VAULT.key,await IDB.get("vault","marks:"+id))}
   catch(e){toast("Nie udało się odszyfrować dokumentu");return}
   const isPdf=rec.type==="application/pdf";
-  const V=VAULT.view={id,page:1,zoom:1,tool:"done",marks,pdf:null,url:null,pages:1,w:0,h:0};
+  const V=VAULT.view={id,page:1,zoom:1,rot:((+LS.get("odb.vrot."+id,0)||0)%360+360)%360,tool:"done",marks,pdf:null,url:null,pages:1,w:0,h:0};
   const d=vShell(name,'<div class="vtools"><button class="ghost" id="vPrev">◀</button><span class="meta" id="vPg"></span><button class="ghost" id="vNext">▶</button><span class="grow"></span>'+
     Object.entries(VKINDS).map(([k,v])=>'<button class="tool vk" data-k="'+k+'" aria-pressed="'+(k==="done")+'"><span class="vkdot" style="background:'+v.c+'">'+v.s+'</span>'+v.t+'</button>').join("")+
-    '<span class="grow"></span><button class="icon-btn" id="vZo">−</button><button class="icon-btn" id="vZi">+</button></div><div class="vscroll" id="vScroll"><div class="vpage" id="vPage"><div id="vCanvasHost"></div><div class="vlayer" id="vLayer"></div></div></div>',()=>{if(V.url)URL.revokeObjectURL(V.url);if(V.pdf)V.pdf.destroy();VAULT.view=null;vList()});
+    '<span class="grow"></span><button class="icon-btn" id="vRL" aria-label="Obróć w lewo">⟲</button><button class="icon-btn" id="vRR" aria-label="Obróć w prawo">⟳</button><button class="icon-btn" id="vZo">−</button><button class="icon-btn" id="vZi">+</button></div><div class="vscroll" id="vScroll"><div class="vpage" id="vPage"><div id="vCanvasHost"></div><div class="vlayer" id="vLayer"></div></div></div>',()=>{if(V.url)URL.revokeObjectURL(V.url);if(V.pdf)V.pdf.destroy();VAULT.view=null;vList()});
   d.querySelector(".vault-body").style.cssText="max-width:none;padding:0;gap:0;margin:0";
   const q=s=>d.querySelector(s),scroll=q("#vScroll"),host=q("#vCanvasHost"),layer=q("#vLayer"),pageEl=q("#vPage");
   let saveT=null;
   const save=()=>{clearTimeout(saveT);saveT=setTimeout(async()=>{try{await IDB.put("vault","marks:"+id,await vEncJson(VAULT.key,V.marks))}catch(e){toast("Nie zapisano znaczników")}},300)};
   const drawMarks=()=>{layer.innerHTML="";V.marks.filter(m=>m.p===V.page).forEach(m=>{const k=VKINDS[m.k]||VKINDS.inne;const e=document.createElement("button");e.className="vmk";e.dataset.id=m.id;
-    e.style.cssText="left:"+m.x*100+"%;top:"+m.y*100+"%;background:"+k.c;e.textContent=k.s;layer.appendChild(e)})};
+    const dp=vc2d(m.x,m.y);e.style.cssText="left:"+dp[0]*100+"%;top:"+dp[1]*100+"%;background:"+k.c;e.textContent=k.s;layer.appendChild(e)})};
+  const vc2d=(x,y)=>{switch(V.rot){case 90:return[1-y,x];case 180:return[1-x,1-y];case 270:return[y,1-x];default:return[x,y]}};
+  const vd2c=(x,y)=>{switch(V.rot){case 90:return[y,1-x];case 180:return[1-x,1-y];case 270:return[1-y,x];default:return[x,y]}};
   const fit=()=>Math.max(300,scroll.clientWidth-16);
   let rendering=0;
   const render=async()=>{const seq=++rendering;q("#vPg").textContent=V.pages>1?V.page+" / "+V.pages:"";
     const cssW=fit()*V.zoom;
-    if(isPdf){const page=await V.pdf.getPage(V.page);const vp1=page.getViewport({scale:1});const cssH=cssW*vp1.height/vp1.width;
+    if(isPdf){const page=await V.pdf.getPage(V.page);const vp1=page.getViewport({scale:1,rotation:(page.rotate+V.rot)%360});const cssH=cssW*vp1.height/vp1.width;
       pageEl.style.width=cssW+"px";pageEl.style.height=cssH+"px";
       let sc=(cssW/vp1.width)*Math.min(window.devicePixelRatio||1,2);const maxPx=14e6;if(vp1.width*sc*vp1.height*sc>maxPx)sc=Math.sqrt(maxPx/(vp1.width*vp1.height));
-      const vp=page.getViewport({scale:sc});const cv=document.createElement("canvas");cv.width=Math.floor(vp.width);cv.height=Math.floor(vp.height);cv.style.cssText="width:100%;height:100%;display:block;background:#fff";
+      const vp=page.getViewport({scale:sc,rotation:(page.rotate+V.rot)%360});const cv=document.createElement("canvas");cv.width=Math.floor(vp.width);cv.height=Math.floor(vp.height);cv.style.cssText="width:100%;height:100%;display:block;background:#fff";
       await page.render({canvasContext:cv.getContext("2d"),viewport:vp}).promise;if(seq!==rendering)return;host.innerHTML="";host.appendChild(cv)}
-    else{const img=host.querySelector("img");pageEl.style.width=cssW+"px";pageEl.style.height="";if(img)img.style.width="100%"}
+    else{const img=V.img;const sw=V.rot%180?img.naturalHeight:img.naturalWidth,sh2=V.rot%180?img.naturalWidth:img.naturalHeight;
+      const k=Math.min(1,Math.sqrt(14e6/(sw*sh2)));const cv=document.createElement("canvas");cv.width=Math.max(1,Math.floor(sw*k));cv.height=Math.max(1,Math.floor(sh2*k));
+      const cx=cv.getContext("2d");cx.fillStyle="#fff";cx.fillRect(0,0,cv.width,cv.height);cx.translate(cv.width/2,cv.height/2);cx.rotate(V.rot*Math.PI/180);
+      const iw=img.naturalWidth*k,ih=img.naturalHeight*k;cx.drawImage(img,-iw/2,-ih/2,iw,ih);cv.style.cssText="width:100%;height:100%;display:block;background:#fff";
+      pageEl.style.width=cssW+"px";pageEl.style.height=(cssW*sh2/sw)+"px";host.innerHTML="";host.appendChild(cv)}
     drawMarks()};
   if(isPdf){try{V.pdf=await pdfjsLib.getDocument({data:bytes.slice(0),isEvalSupported:false}).promise;V.pages=V.pdf.numPages}catch(e){toast("Nie można otworzyć PDF");return}}
-  else{V.url=URL.createObjectURL(new Blob([bytes],{type:rec.type}));const img=new Image();img.alt="";img.style.cssText="display:block;width:100%;background:#fff";img.src=V.url;host.appendChild(img);try{await img.decode()}catch(e){}}
+  else{V.url=URL.createObjectURL(new Blob([bytes],{type:rec.type}));const img=new Image();img.alt="";img.src=V.url;V.img=img;try{await img.decode()}catch(e){}}
   bytes=null;
   await render();
   q("#vPrev").onclick=()=>{if(V.page>1){V.page--;render()}};q("#vNext").onclick=()=>{if(V.page<V.pages){V.page++;render()}};
+  q("#vRL").onclick=()=>{V.rot=(V.rot+270)%360;LS.set("odb.vrot."+id,V.rot);render()};q("#vRR").onclick=()=>{V.rot=(V.rot+90)%360;LS.set("odb.vrot."+id,V.rot);render()};
   q("#vZi").onclick=()=>{V.zoom=Math.min(6,V.zoom*1.4);render()};q("#vZo").onclick=()=>{V.zoom=Math.max(.5,V.zoom/1.4);render()};
   d.querySelectorAll(".vk").forEach(b=>b.onclick=()=>{V.tool=b.dataset.k;d.querySelectorAll(".vk").forEach(x=>x.setAttribute("aria-pressed",String(x===b)))});
   const editMark=m=>{const sh=openSheet('<h2>'+esc(VKINDS[m.k].t)+'</h2><label class="lbl">Notatka</label><textarea id="vn" rows="3">'+esc(m.n||"")+'</textarea><div class="btn-row"><button class="ghost danger" id="vd">Usuń znacznik</button><button class="primary" id="vo">Gotowe</button></div>');
@@ -1695,7 +1749,7 @@ async function vOpenDoc(id){
     sh.querySelector("#vd").onclick=()=>{V.marks=V.marks.filter(x=>x!==m);closeSheet();save();drawMarks()}};
   pageEl.onclick=e=>{vTouch();const mk=e.target.closest(".vmk");
     if(mk){const m=V.marks.find(x=>x.id===mk.dataset.id);if(m)editMark(m);return}
-    const r=pageEl.getBoundingClientRect();const m={id:uid(),p:V.page,x:Math.min(1,Math.max(0,(e.clientX-r.left)/r.width)),y:Math.min(1,Math.max(0,(e.clientY-r.top)/r.height)),k:V.tool,n:"",t:Date.now()};
+    const r=pageEl.getBoundingClientRect();const cp=vd2c(Math.min(1,Math.max(0,(e.clientX-r.left)/r.width)),Math.min(1,Math.max(0,(e.clientY-r.top)/r.height)));const m={id:uid(),p:V.page,x:cp[0],y:cp[1],k:V.tool,n:"",t:Date.now()};
     V.marks.push(m);save();drawMarks();if(V.tool==="uwaga")editMark(m)}}
 
 /* ---------- Boot ---------- */
