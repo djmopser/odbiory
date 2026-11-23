@@ -873,12 +873,6 @@ async function openWideCam(){
     const blob=await new Promise(r=>c.toBlob(r,"image/jpeg",.92));close();if(!blob){toast("Nie udało się zrobić zdjęcia");return}
     const f=new File([blob],"zdjecie_"+Date.now()+".jpg",{type:"image/jpeg"});S.photoJob=job;handlePhotoFiles({files:[f],set value(v){}})};
   try{await start();return true}catch(e){close();return false}}
-document.addEventListener("click",async e=>{
-  const lb=e.target.closest&&e.target.closest('label[for="photoCam"]');if(!lb||e.defaultPrevented||!S.photoJob)return;
-  if(LS.get("odb.nolens",false)||WC.ok===false)return;
-  e.preventDefault();const ok=await openWideCam();if(WC.ok===null)WC.ok=ok;
-  if(!ok){WC.ok=false;toast("Aparat szerokokątny niedostępny – otwieram zwykły");$("photoCam").click()}
-});
 $("photoCam").addEventListener("change",e=>handlePhotoFiles(e.target));
 $("photoLib").addEventListener("change",e=>handlePhotoFiles(e.target));
 function galleryHtml(m){const ps=photosOf(m);if(!ps.length)return '<p class="meta" style="margin:0">Brak zdjęć</p>';
