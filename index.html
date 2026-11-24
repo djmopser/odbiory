@@ -873,6 +873,7 @@ async function openWideCam(){
     const blob=await new Promise(r=>c.toBlob(r,"image/jpeg",.92));close();if(!blob){toast("Nie udało się zrobić zdjęcia");return}
     const f=new File([blob],"zdjecie_"+Date.now()+".jpg",{type:"image/jpeg"});S.photoJob=job;handlePhotoFiles({files:[f],set value(v){}})};
   try{await start();return true}catch(e){close();return false}}
+try{if(navigator.storage&&navigator.storage.persist){navigator.storage.persisted().then(p=>{if(!p)navigator.storage.persist().then(r=>{try{LS.set("odb.persist",!!r)}catch(e){}})})}}catch(e){}
 $("photoCam").addEventListener("change",e=>handlePhotoFiles(e.target));
 $("photoLib").addEventListener("change",e=>handlePhotoFiles(e.target));
 function galleryHtml(m){const ps=photosOf(m);if(!ps.length)return '<p class="meta" style="margin:0">Brak zdjęć</p>';
@@ -1649,6 +1650,7 @@ async function vList(){
     toast("Zaszyfrowano i zapisano");vTouch();await render()};
   box.onclick=async e=>{const row=e.target.closest(".vdoc");if(!row)return;const id=row.dataset.id;
     if(e.target.closest(".vdel")){const b=e.target.closest(".vdel");if(!b.dataset.c){b.dataset.c=1;b.textContent="Na pewno?";return}
+      try{const mr=await IDB.get("vault","marks:"+id);if(mr)for(const mm of await vDecJson(VAULT.key,mr))for(const pid of (mm.ph||[]))await IDB.del("vault","ph:"+pid)}catch(e){}
       await IDB.del("vault","doc:"+id);await IDB.del("vault","marks:"+id);await render();return}
     if(e.target.closest(".vopen"))vOpenDoc(id)};
   d.querySelector("#vImp").onchange=async e=>{
@@ -1686,7 +1688,7 @@ async function vChangePw(){
       const keys=await IDB.keys("vault");const staged=[];
       for(const k of keys){if(k==="meta")continue;const r=await IDB.get("vault",k);
         if(String(k).startsWith("doc:")){staged.push([k,Object.assign({},r,{name:await vEnc(nk,await vDec(old,r.name)),data:await vEnc(nk,await vDec(old,r.data))})])}
-        else if(String(k).startsWith("marks:")){staged.push([k,await vEnc(nk,await vDec(old,r))])}}
+        else if(String(k).startsWith("marks:")||String(k).startsWith("ph:")){staged.push([k,await vEnc(nk,await vDec(old,r))])}}
       const check=await vEnc(nk,_te.encode("odbiory-vault-v1"));
       for(const [k,v] of staged)await IDB.put("vault",k,v);
       await IDB.put("vault","meta",{v:1,salt,iter:VITER,check,created:Date.now()});
@@ -1737,10 +1739,24 @@ async function vOpenDoc(id){
   q("#vRL").onclick=()=>{V.rot=(V.rot+270)%360;LS.set("odb.vrot."+id,V.rot);render()};q("#vRR").onclick=()=>{V.rot=(V.rot+90)%360;LS.set("odb.vrot."+id,V.rot);render()};
   q("#vZi").onclick=()=>{V.zoom=Math.min(6,V.zoom*1.4);render()};q("#vZo").onclick=()=>{V.zoom=Math.max(.5,V.zoom/1.4);render()};
   d.querySelectorAll(".vk").forEach(b=>b.onclick=()=>{V.tool=b.dataset.k;d.querySelectorAll(".vk").forEach(x=>x.setAttribute("aria-pressed",String(x===b)))});
-  const editMark=m=>{const sh=openSheet('<h2>'+esc(VKINDS[m.k].t)+'</h2><label class="lbl">Notatka</label><textarea id="vn" rows="3">'+esc(m.n||"")+'</textarea><div class="btn-row"><button class="ghost danger" id="vd">Usuń znacznik</button><button class="primary" id="vo">Gotowe</button></div>');
+  const editMark=m=>{m.ph=m.ph||[];const urls=[];
+    const sh=openSheet('<h2>'+esc(VKINDS[m.k].t)+'</h2><label class="lbl">Notatka</label><textarea id="vn" rows="3">'+esc(m.n||"")+'</textarea><label class="lbl">Zdjęcia (szyfrowane)</label><div id="vph" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px"></div><div class="btn-row"><label class="ghost btn" for="vCam" style="cursor:pointer">📷 Zrób zdjęcie</label><label class="ghost btn" for="vLib" style="cursor:pointer">Z biblioteki</label></div><input type="file" id="vCam" accept="image/*" capture="environment" hidden><input type="file" id="vLib" accept="image/*" multiple hidden><div class="btn-row"><button class="ghost danger" id="vd">Usuń znacznik</button><button class="primary" id="vo">Gotowe</button></div>');
     sh.dataset.vault=1;const sc=document.querySelector("#overlay .scrim:last-of-type");if(sc)sc.dataset.vault=1;
-    sh.querySelector("#vo").onclick=()=>{m.n=sh.querySelector("#vn").value.trim().slice(0,300);closeSheet();save();drawMarks()};
-    sh.querySelector("#vd").onclick=()=>{V.marks=V.marks.filter(x=>x!==m);closeSheet();save();drawMarks()}};
+    const ph=sh.querySelector("#vph");
+    const showPh=async()=>{urls.splice(0).forEach(u=>URL.revokeObjectURL(u));ph.innerHTML="";
+      for(const pid of m.ph){try{const rec=await IDB.get("vault","ph:"+pid);if(!rec)continue;const u=URL.createObjectURL(new Blob([await vDec(VAULT.key,rec)],{type:"image/jpeg"}));urls.push(u);
+        const bt=document.createElement("button");bt.type="button";bt.className="th";bt.style.cssText="width:84px;height:84px;padding:0;border:1px solid #888;border-radius:8px;overflow:hidden;background:#000";bt.innerHTML='<img alt="Zdjęcie" style="width:100%;height:100%;object-fit:cover">';bt.firstChild.src=u;
+        bt.onclick=()=>{const ov=document.createElement("div");ov.style.cssText="position:fixed;inset:0;z-index:100000;background:#000;display:flex;flex-direction:column";ov.innerHTML='<img alt="" style="flex:1;min-height:0;object-fit:contain;width:100%"><div style="display:flex;gap:10px;justify-content:space-between;padding:14px 18px"><button type="button" class="ghost danger" id="pd">Usuń zdjęcie</button><button type="button" class="primary" id="px">Zamknij</button></div>';ov.querySelector("img").src=u;document.body.appendChild(ov);
+          ov.querySelector("#px").onclick=()=>ov.remove();
+          ov.querySelector("#pd").onclick=async e=>{const b=e.target;if(!b.dataset.c){b.dataset.c=1;b.textContent="Na pewno?";return}m.ph=m.ph.filter(x=>x!==pid);await IDB.del("vault","ph:"+pid);save();ov.remove();showPh()}};
+        ph.appendChild(bt)}catch(e){}}};
+    const addFiles=async fs=>{vTouch();for(const f of fs){try{const pid="p"+uid()+uid();await IDB.put("vault","ph:"+pid,await vEnc(VAULT.key,new Uint8Array(await f.arrayBuffer())));m.ph.push(pid)}catch(e){toast("Nie dodano zdjęcia: "+(e.message||e))}}
+      await IDB.put("vault","marks:"+id,await vEncJson(VAULT.key,V.marks));showPh()};
+    sh.querySelector("#vCam").onchange=async e=>{const fs=[...e.target.files];e.target.value="";await addFiles(fs)};
+    sh.querySelector("#vLib").onchange=async e=>{const fs=[...e.target.files];e.target.value="";await addFiles(fs)};
+    showPh();
+    sh.querySelector("#vo").onclick=()=>{m.n=sh.querySelector("#vn").value.trim().slice(0,300);urls.forEach(u=>URL.revokeObjectURL(u));closeSheet();save();drawMarks()};
+    sh.querySelector("#vd").onclick=async()=>{for(const pid of m.ph)await IDB.del("vault","ph:"+pid);urls.forEach(u=>URL.revokeObjectURL(u));V.marks=V.marks.filter(x=>x!==m);closeSheet();save();drawMarks()}};
   q("#vMs").onclick=()=>{mkS=Math.max(8,mkS-4);LS.set("odb.vmk",mkS);drawMarks()};q("#vMl").onclick=()=>{mkS=Math.min(40,mkS+4);LS.set("odb.vmk",mkS);drawMarks()};
   pageEl.onclick=e=>{vTouch();const mk=e.target.closest(".vmk");
     if(mk){const m=V.marks.find(x=>x.id===mk.dataset.id);if(m)editMark(m);return}
