@@ -366,7 +366,7 @@ const TOOL_LABEL={syg:"Sygnaliz.",room:"Pomieszcz."};
 const KIND_KEYS=Object.keys(KINDS);
 const CAM_SVG='<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>';
 const QUICK={peszel:["wyprowadzony","zapas kabla","do ściany","pod sufit"],czujka:["przewód wyprowadzony","puszka","zamontowana"],rop:["przewód wyprowadzony","puszka","zamontowany"],syg:["przewód wyprowadzony","puszka","zamontowany"],inne:["puszka","przepust","zapas kabla"],uwaga:["do poprawy","kolizja","brak dostępu","uszkodzenie","do decyzji inwestora"],done:["częściowo","do poprawy"]};
-const HINTS={view:"Stuknij znacznik, żeby go edytować",done:"Stuknij element, który jest zrobiony",peszel:"Stuknij miejsce wyprowadzenia peszla",czujka:"Stuknij miejsce dodatkowej czujki",rop:"Stuknij miejsce dodatkowego ROP",syg:"Stuknij miejsce dodatkowego sygnalizatora",inne:"Stuknij miejsce, potem dopisz co to jest",uwaga:"Stuknij miejsce uwagi, potem opis i zdjęcia",room:"Stuknij w pomieszczenie, wpisz nazwę i zrób zdjęcie"};
+const HINTS={view:"Stuknij znacznik, żeby go edytować",done:"Stuknij element, który jest zrobiony",peszel:"Stuknij miejsce wyprowadzenia peszla",czujka:"Stuknij miejsce dodatkowej czujki",rop:"Stuknij miejsce dodatkowego ROP",syg:"Stuknij miejsce dodatkowego sygnalizatora",inne:"Stuknij miejsce, potem dopisz co to jest",uwaga:"Stuknij miejsce uwagi, potem opis i zdjęcia",room:"Stuknij w pomieszczenie, wpisz nazwę i zrób zdjęcie",dim:"Wymiar: stukaj kolejne punkty, długość pokaże się u góry"};
 
 function mkEl(kind,tag){const e=document.createElement(tag||"div");e.className="mk "+kind;const s=document.createElement("span");s.textContent=KINDS[kind].short;e.appendChild(s);return e}
 function esc(s){return String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]))}
@@ -492,7 +492,7 @@ function renderChips(){
     g.onclick=()=>{on?S.ghost.delete(l):S.ghost.add(l);LS.set("odb.ghost2",[...S.ghost]);renderChips();renderMarks()};c.appendChild(g)});
 }
 function renderMarks(){
-  const L=$("layer");L.innerHTML="";if(!S.pageObj)return;
+  const L=$("layer");L.innerHTML="";if(!S.pageObj)return;queueMicrotask(()=>{try{dimDraw()}catch(e){}});
   Object.entries(S.marks).forEach(([id,m])=>{
     if(m.kind==="room"){if(!S.showRooms)return;let x=m.x,y=m.y;const gs=geom(m.sheetId),g=geom(curSheetId());
       if(m.sheetId!==curSheetId()&&gs.w&&gs.h){x=(m.x*gs.w+gs.ox-g.ox)/S.vp0.width;y=(m.y*gs.h+gs.oy-g.oy)/S.vp0.height}if(x<0||x>1||y<0||y>1)return;[x,y]=c2d(x,y);
@@ -518,12 +518,13 @@ function buildTools(){
   KIND_KEYS.forEach(k=>{const b=document.createElement("button");b.className="tool";b.dataset.tool=k;b.appendChild(mkEl(k,"span"));
     const l=document.createElement("span");l.textContent=TOOL_LABEL[k]||KINDS[k].label;b.appendChild(l);t.appendChild(b)});
   const rb=document.createElement("button");rb.className="tool";rb.dataset.tool="room";rb.innerHTML='<span class="room-ic" aria-hidden="true">'+CAM_SVG+'</span><span>Pomieszcz.</span>';t.appendChild(rb);
+  const db2=document.createElement("button");db2.className="tool";db2.dataset.tool="dim";db2.innerHTML='<span aria-hidden="true" style="font-size:22px;line-height:1">📏</span><span>Wymiar</span>';t.appendChild(db2);
   t.onclick=e=>{const b=e.target.closest(".tool");if(b)setTool(b.dataset.tool)};
   setTool(LS.get("odb.tool","view"));
 }
 function setTool(k){S.tool=k;S.moving=null;LS.set("odb.tool",k);
   document.querySelectorAll("#tools .tool").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.tool===k)));
-  $("viewer").classList.toggle("placing",k!=="view");$("hint").textContent=HINTS[k]}
+  $("viewer").classList.toggle("placing",k!=="view");$("hint").textContent=HINTS[k];try{dimTool(k==="dim")}catch(e){}}
 
 /* ---------- Navigation between sheets ---------- */
 function geom(sid){const s=S.sheets[sid]||{};const d=(S.dims||{})[sid]||{};return{ox:+s.ox||0,oy:+s.oy||0,w:+s.w||d.w||0,h:+s.h||d.h||0}}
@@ -706,6 +707,67 @@ function setZoom(z,cx,cy){
   v.addEventListener("touchend",end);v.addEventListener("touchcancel",end);
 })();
 
+
+/* ---------- Wymiarowanie z PDF-a: skala planu + pomiar linii łamanej ---------- */
+const DIM={pts:[],sid:null,bar:null};
+function dimScale(){const sid=curSheetId();const v=LS.get("odb.dim."+sid,null);return v&&v.mm>0?v.mm:null}
+function dimFmt(mm){if(mm>=1000)return (mm/1000).toFixed(2).replace(".",",")+" m";return Math.round(mm)+" mm"}
+function dimPts(a,b){const W=S.vp0.width,H=S.vp0.height;return Math.hypot((a[0]-b[0])*W,(a[1]-b[1])*H)}
+function dimLen(){let t=0;for(let i=1;i<DIM.pts.length;i++)t+=dimPts(DIM.pts[i-1],DIM.pts[i]);return t}
+function dimInfo(){const bar=DIM.bar;if(!bar)return;const sc=dimScale(),n=DIM.pts.length;const pts=dimLen();
+  const info=bar.querySelector("#dimInfo");
+  if(!sc){info.innerHTML="<b>Ustaw skalę</b>, żeby mierzyć";return}
+  const last=n>1?dimPts(DIM.pts[n-2],DIM.pts[n-1])*sc:0;
+  info.innerHTML=n<2?"Stuknij pierwszy punkt":"Razem: <b>"+dimFmt(pts*sc)+"</b> · ostatni odcinek: "+dimFmt(last)+(LS.get("odb.dim."+curSheetId(),{}).src?" · "+LS.get("odb.dim."+curSheetId(),{}).src:"")}
+function dimTool(on){
+  if(!on){if(DIM.bar){DIM.bar.remove();DIM.bar=null}const e=document.getElementById("dimLay");if(e)e.remove();return}
+  if(DIM.bar)return;const bar=document.createElement("div");bar.id="dimBar";
+  bar.style.cssText="position:absolute;left:8px;right:8px;top:8px;z-index:30;display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:rgba(255,255,255,.96);border:1px solid #aab;border-radius:12px;padding:8px 10px;box-shadow:0 2px 8px rgba(0,0,0,.25);font-size:15px";
+  bar.innerHTML='<span id="dimInfo" style="flex:1;min-width:150px"></span><button class="ghost" id="dimScale" type="button">Skala</button><button class="ghost" id="dimUndo" type="button">↶ Punkt</button><button class="ghost" id="dimClr" type="button">Wyczyść</button><button class="primary" id="dimEnd" type="button">Gotowe</button>';
+  $("viewer").appendChild(bar);DIM.bar=bar;
+  bar.onclick=e=>e.stopPropagation();
+  bar.querySelector("#dimUndo").onclick=()=>{DIM.pts.pop();dimDraw()};
+  bar.querySelector("#dimClr").onclick=()=>{DIM.pts=[];dimDraw()};
+  bar.querySelector("#dimEnd").onclick=()=>setTool("view");
+  bar.querySelector("#dimScale").onclick=dimScaleSheet;
+  if(DIM.sid!==curSheetId()){DIM.pts=[];DIM.sid=curSheetId()}
+  dimDraw();if(!dimScale())dimScaleSheet()}
+function dimAdd(x,y){if(S.dimCal&&DIM.calClick&&DIM.calClick(x,y))return;if(!dimScale()){dimScaleSheet();return}DIM.pts.push([x,y]);try{navigator.vibrate&&navigator.vibrate(8)}catch(e){}dimDraw()}
+function dimDraw(){
+  const old=document.getElementById("dimLay");if(old)old.remove();
+  if(S.tool!=="dim"||!S.pageObj){return}
+  if(DIM.sid!==curSheetId()){DIM.pts=[];DIM.sid=curSheetId()}
+  const L=$("layer"),lay=document.createElement("div");lay.id="dimLay";lay.style.cssText="position:absolute;inset:0;pointer-events:none";
+  const P=DIM.pts.map(p=>c2d(p[0],p[1]));
+  let svg='<svg viewBox="0 0 1 1" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%"><polyline fill="none" stroke="#e11d48" stroke-width="2.5" stroke-linejoin="round" vector-effect="non-scaling-stroke" points="'+P.map(p=>p[0]+","+p[1]).join(" ")+'"/></svg>';
+  lay.innerHTML=svg;const sc=dimScale();
+  P.forEach((p,i)=>{const d=document.createElement("div");d.style.cssText="position:absolute;width:12px;height:12px;border-radius:50%;background:#e11d48;border:2px solid #fff;transform:translate(-50%,-50%);left:"+p[0]*100+"%;top:"+p[1]*100+"%";lay.appendChild(d);
+    if(i&&sc){const q=P[i-1],l=document.createElement("div");l.textContent=dimFmt(dimPts(DIM.pts[i-1],DIM.pts[i])*sc);l.style.cssText="position:absolute;transform:translate(-50%,-120%);background:#fff;color:#111;border:1px solid #e11d48;border-radius:6px;padding:1px 6px;font:600 13px/1.3 system-ui;white-space:nowrap;left:"+(p[0]+q[0])*50+"%;top:"+(p[1]+q[1])*50+"%";lay.appendChild(l)}});
+  L.appendChild(lay);dimInfo()}
+function dimScaleSheet(){
+  const sid=curSheetId(),cur=LS.get("odb.dim."+sid,null);
+  const sh=openSheet('<h2>Skala planu</h2><p class="meta" style="margin:0">Wybierz skalę, w jakiej wydrukowano ten plan (PDF jest wektorowy, więc wymiar liczy się dokładnie ze skali). Albo skalibruj po znanym wymiarze.</p>'+
+   '<div class="menu-list" style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">'+[20,25,50,75,100,200].map(n=>'<button class="ghost" data-sc="'+n+'">1:'+n+'</button>').join("")+'</div>'+
+   '<label class="lbl">Inna skala 1:</label><div style="display:flex;gap:8px"><input id="dsN" type="number" inputmode="numeric" min="1" placeholder="np. 150" style="flex:1"><button class="ghost" id="dsGo">Ustaw</button></div>'+
+   '<button class="ghost" id="dsCal" style="margin-top:6px">Kalibruj po znanym wymiarze (2 punkty)</button>'+(cur?'<p class="meta">Teraz: '+esc(cur.src||"")+'</p>':"")+'<div class="btn-row"><button class="primary" id="dsX">Zamknij</button></div>');
+  const set=(mm,src)=>{LS.set("odb.dim."+sid,{mm,src});closeSheet();DIM.pts=[];dimDraw()};
+  const mmFor=n=>n*25.4/72;
+  sh.querySelectorAll("[data-sc]").forEach(b=>b.onclick=()=>set(mmFor(+b.dataset.sc),"skala 1:"+b.dataset.sc));
+  sh.querySelector("#dsGo").onclick=()=>{const n=+sh.querySelector("#dsN").value;if(n>0)set(mmFor(n),"skala 1:"+n)};
+  sh.querySelector("#dsX").onclick=()=>closeSheet();
+  sh.querySelector("#dsCal").onclick=()=>{closeSheet();dimCalibrate()}}
+function dimCalibrate(){
+  DIM.pts=[];dimDraw();const h=$("hint");h.textContent="Kalibracja: stuknij dwa końce znanego wymiaru";
+  const prev=S.tool;const handler=async e=>{};
+  S.dimCal={n:0,a:null};
+  DIM.calClick=(x,y)=>{const c=S.dimCal;if(!c)return false;if(c.n===0){c.a=[x,y];c.n=1;DIM.pts=[[x,y]];dimDraw();return true}
+    const d=dimPts(c.a,[x,y]);DIM.pts=[c.a,[x,y]];dimDraw();S.dimCal=null;
+    const sh=openSheet('<h2>Ile to jest w rzeczywistości?</h2><div style="display:flex;gap:8px"><input id="dcV" type="number" inputmode="decimal" step="any" placeholder="wartość" style="flex:1"><select id="dcU"><option value="1000">m</option><option value="10">cm</option><option value="1">mm</option></select></div><div class="btn-row"><button class="ghost" id="dcX">Anuluj</button><button class="primary" id="dcOk">Ustaw skalę</button></div>');
+    sh.querySelector("#dcX").onclick=()=>{closeSheet();DIM.pts=[];dimDraw()};
+    sh.querySelector("#dcOk").onclick=()=>{const v=+String(sh.querySelector("#dcV").value).replace(",",".");const u=+sh.querySelector("#dcU").value;if(!(v>0)||!(d>0))return;
+      LS.set("odb.dim."+curSheetId(),{mm:v*u/d,src:"z kalibracji ("+dimFmt(v*u)+")"});closeSheet();DIM.pts=[];dimDraw()};
+    return true}}
+
 /* ---------- Placing & editing marks ---------- */
 $("stage").addEventListener("click",async e=>{
   if(S.pinching||!S.pageObj)return;
@@ -716,6 +778,7 @@ $("stage").addEventListener("click",async e=>{
     if(best){if(best.classList.contains("room-pin"))rp=best;else mk=best}}
   const r=$("stage").getBoundingClientRect();
   const[x,y]=d2c((e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height);
+  if(S.tool==="dim"){if(x>=0&&x<=1&&y>=0&&y<=1)dimAdd(x,y);return}
   if(S.moving){const id=S.moving;S.moving=null;$("hint").textContent=HINTS[S.tool];
     const pt=toPdf(x,y);const om=S.marks[id];const sid=curSheetId();if(om){pushUndo({type:"edit",id,prev:{x:om.x,y:om.y,px:om.px==null?null:om.px,py:om.py==null?null:om.py,sheetId:om.sheetId}});Object.assign(om,{x,y,px:pt[0],py:pt[1],sheetId:sid})}renderMarks();
     if(await safe(S.store.updMark(id,{x,y,px:pt[0],py:pt[1],sheetId:sid}),"Nie zapisano przesunięcia"))toast("Przesunięto");return}
